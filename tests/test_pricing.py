@@ -67,3 +67,57 @@ def test_price_overrides(tmp_path: Path) -> None:
     f.write_text("[]")
     with pytest.raises(ValueError):
         PriceBook.from_file(str(f))
+
+
+def _prices(tmp_path: Path, payload: object) -> str:
+    f = tmp_path / "prices.json"
+    f.write_text(payload if isinstance(payload, str) else json.dumps(payload))
+    return str(f)
+
+
+@pytest.mark.parametrize("row", [
+    None,                                   # not an object
+    {},                                     # no input price
+    {"input": None},
+    {"input": "five"},
+    {"input": True},                        # bool is an int in Python; never a price
+    {"input": -5},
+    {"input": 4, "read": -1},
+    {"input": 4, "read": None},             # used to crash with a TypeError traceback
+    {"input": 4, "output": "20"},
+])
+def test_bad_price_rows_are_one_line_errors(tmp_path: Path, row: object) -> None:
+    with pytest.raises(ValueError, match=r"^--prices: "):
+        PriceBook.from_file(_prices(tmp_path, {"claude-sonnet-5-5": row}))
+
+
+@pytest.mark.parametrize("raw", [
+    '{"claude-sonnet-5-5": {"input": NaN}}',
+    '{"claude-sonnet-5-5": {"input": 1e999}}',
+    '{"claude-sonnet-5-5": {"input": 4, "read": -Infinity}}',
+])
+def test_non_finite_prices_are_rejected(tmp_path: Path, raw: str) -> None:
+    with pytest.raises(ValueError, match="finite"):
+        PriceBook.from_file(_prices(tmp_path, raw))
+
+
+def test_misspelt_price_field_is_not_silently_ignored(tmp_path: Path) -> None:
+    # `cache_read` instead of `read` used to be dropped, pricing cache reads at the default.
+    with pytest.raises(ValueError, match="cache_read"):
+        PriceBook.from_file(_prices(tmp_path, {"claude-sonnet-5-5": {"input": 4, "cache_read": 0.5}}))
+
+
+@pytest.mark.parametrize("payload", ["{not json", "", "[1]"])
+def test_unreadable_or_non_object_file_is_a_value_error(tmp_path: Path, payload: str) -> None:
+    with pytest.raises(ValueError, match="--prices"):
+        PriceBook.from_file(_prices(tmp_path, payload))
+
+
+def test_missing_prices_file_is_a_value_error(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="--prices: cannot read"):
+        PriceBook.from_file(str(tmp_path / "nope.json"))
+
+
+def test_zero_price_is_valid(tmp_path: Path) -> None:
+    book = PriceBook.from_file(_prices(tmp_path, {"acme-1": {"input": 0, "read": 0}}))
+    assert book.rates("acme-1").input == 0

@@ -11,6 +11,7 @@ usage limits. Override or extend the table with ``--prices FILE.json``:
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,6 +84,15 @@ def model_key(model: str | None) -> str | None:
     return f"{family}-{major}.{minor}" if minor else f"{family}-{major}"
 
 
+def _price(model: str, field: str, value: object) -> float:
+    """A USD-per-million-tokens price: a finite, non-negative number (not bool, null or text)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"--prices: {model!r} {field} must be a number, got {value!r}")
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"--prices: {model!r} {field} must be a finite number >= 0, got {value!r}")
+    return float(value)
+
+
 class PriceBook:
     def __init__(self, overrides: dict[str, Rates] | None = None) -> None:
         self.overrides = overrides or {}
@@ -107,19 +117,24 @@ class PriceBook:
     def from_file(cls, path: str | None) -> PriceBook:
         if not path:
             return cls()
-        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:  # unreadable file, invalid JSON, bad UTF-8
+            raise ValueError(f"--prices: cannot read {path}: {exc}") from exc
         if not isinstance(raw, dict):
             raise ValueError("--prices file must be a JSON object of model -> rates")
         out: dict[str, Rates] = {}
         for name, row in raw.items():
             if not isinstance(row, dict) or "input" not in row:
                 raise ValueError(f"--prices: {name!r} needs at least an 'input' price")
-            base = float(row["input"])
-            out[str(name)] = Rates(
-                base,
-                float(row.get("write_5m", base * 1.25)),
-                float(row.get("write_1h", base * 2.0)),
-                float(row.get("read", base * 0.1)),
-                float(row.get("output", base * 5.0)),
-            )
+            base = _price(name, "input", row["input"])
+            defaults = {"write_5m": base * 1.25, "write_1h": base * 2.0,
+                        "read": base * 0.1, "output": base * 5.0}
+            vals = {k: _price(name, k, row[k]) if k in row else d for k, d in defaults.items()}
+            unknown = sorted(set(row) - {"input", *defaults})
+            if unknown:
+                raise ValueError(f"--prices: {name!r} has unknown field(s) {', '.join(unknown)}; "
+                                 "expected input, write_5m, write_1h, read, output")
+            out[str(name)] = Rates(base, vals["write_5m"], vals["write_1h"], vals["read"],
+                                   vals["output"])
         return cls(out)

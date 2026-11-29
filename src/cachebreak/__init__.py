@@ -6,4 +6,4 @@ from .transcript import Session, Usage, load_session
 
 __all__ = ["Break", "Report", "Session", "Tax", "Usage", "analyze", "diff_shapes",
            "load_session"]
-__version__ = "0.1.0"
+__version__ = "0.1.1"

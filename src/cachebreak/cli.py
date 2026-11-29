@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,38 @@ from .transcript import load_session
 
 
 COMMANDS = frozenset({"list", "show", "summary", "check"})
+
+
+def _count(value: str) -> int:
+    """argparse type: an integer >= 1 (a limit of 0 or less would silently show one row)."""
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number, got {value!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {n}")
+    return n
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number, got {value!r}") from None
+    if n < 0:
+        raise argparse.ArgumentTypeError(f"must be 0 or more, got {n}")
+    return n
+
+
+def _usd(value: str) -> float:
+    """argparse type: a dollar amount that is a number >= 0 (not nan, not negative)."""
+    try:
+        x = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a dollar amount, got {value!r}") from None
+    if math.isnan(x) or x < 0:
+        raise argparse.ArgumentTypeError(f"must be a number >= 0, got {value!r}")
+    return x
 
 
 def parse_since(value: str | None) -> datetime | None:
@@ -43,7 +76,7 @@ def _build_parser() -> argparse.ArgumentParser:
                                        "or ~/.claude/projects), or one transcript file")
     common.add_argument("--json", action="store_true", help="machine-readable output")
     common.add_argument("--no-color", action="store_true", help="disable ANSI colors")
-    common.add_argument("--min-tokens", type=int, default=1024,
+    common.add_argument("--min-tokens", type=_non_negative_int, default=1024,
                         help="ignore re-writes smaller than this (default 1024)")
     common.add_argument("--prices", metavar="FILE",
                         help="JSON price overrides: {model: {input, write_5m, write_1h, read, "
@@ -60,12 +93,12 @@ def _build_parser() -> argparse.ArgumentParser:
     ls = sub.add_parser("list", parents=[common], help="recent sessions with their breaks")
     ls.add_argument("--project", help="only projects whose directory name contains this")
     ls.add_argument("--since", help="only sessions active since (30m, 12h, 7d, ISO date)")
-    ls.add_argument("-n", "--limit", type=int, default=15)
+    ls.add_argument("-n", "--limit", type=_count, default=15)
 
     sh = sub.add_parser("show", parents=[common], help="full autopsy of one session")
     sh.add_argument("session", nargs="?", default="last",
                     help="session id (prefix), transcript path, or 'last' (default)")
-    sh.add_argument("--top", type=int, default=10, help="costliest context items to show")
+    sh.add_argument("--top", type=_non_negative_int, default=10, help="costliest context items to show")
 
     sm = sub.add_parser("summary", parents=[common], help="breaks by cause across sessions")
     sm.add_argument("--project")
@@ -77,7 +110,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ck.add_argument("--allow", default=COMPACTION,
                     help=f"comma-separated causes to tolerate (default {COMPACTION}); "
                          f"one of: {', '.join(CAUSES)}")
-    ck.add_argument("--max-usd", type=float, default=0.0,
+    ck.add_argument("--max-usd", type=_usd, default=0.0,
                     help="tolerate disallowed breaks up to this extra cost in $ (default 0)")
     return p
 
@@ -95,6 +128,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         raw.insert(0, "list")
     args = parser.parse_args(raw)
     root = projects_root(args.root)
+    if args.root and not root.exists():
+        print(f"cachebreak: --root {args.root} does not exist", file=sys.stderr)
+        return 2
     st = style_for(sys.stdout, args.no_color)
     try:
         if args.cmd == "list":
@@ -169,6 +205,10 @@ def _cmd_summary(args: argparse.Namespace, root: Path, st: object) -> int:
                           "total_usd": round(sum(r.total_usd for r in reports), 6),
                           "break_usd": round(sum(r.break_usd for r in reports), 6),
                           "causes": causes}, indent=2))
+    elif not reports:
+        # Never a green "no cache breaks found" when nothing was analysed at all.
+        window = "" if since is None else f" since {args.since}"
+        print(f"no sessions with model requests under {root}{window}")
     else:
         print(render_summary(reports, st))  # type: ignore[arg-type]
     return 0

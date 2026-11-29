@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1 (2026-11-29)
+
+Input validation; found by probing every user-supplied value with awkward input.
+
+- `--prices FILE`: negative, infinite, `NaN` and boolean prices used to be accepted and produced negative or `nan` dollar figures; a `null` optional price crashed with a traceback. Misspelt fields (`cache_read` for `read`) were silently ignored and priced at the default. All are now one-line `cachebreak: --prices: ...` errors (exit 2); an unreadable or invalid file names the flag too.
+- `summary` over zero sessions printed a green "no cache breaks found", indistinguishable from a clean bill of health. It now says `no sessions with model requests under <root>` (and the `--since` window). `--json` output is unchanged.
+- An explicit `--root` that does not exist is an error (exit 2) for every command, not a quiet empty report. A missing *default* projects directory (no Claude Code on the machine) stays graceful.
+- `list -n 0` / negative `-n` showed one row; `--max-usd nan` and negative values, negative `--top` and `--min-tokens` were accepted. All are rejected by the argument parser.
+- Tests 50 -> 81 (24 of the new ones fail on 0.1.0).
+
 ## 0.1.0 (2026-11-17)
 
 First release.

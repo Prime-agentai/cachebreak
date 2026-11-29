@@ -104,10 +104,13 @@ def test_parse_since() -> None:
         parse_since("yesterday")
 
 
-def test_missing_root_is_graceful(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code, out = run(capsys, "list", "--root", str(tmp_path / "nope"))
+def test_missing_default_root_is_graceful(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+    # A machine without Claude Code has no projects dir: that is "nothing to report", not an error.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude-here"))
+    code, out = run(capsys, "list")
     assert code == 0 and "no sessions" in out
-    assert main(["show", "--root", str(tmp_path / "nope")]) == 2
+    assert main(["show"]) == 2
 
 
 def test_claude_config_dir_is_respected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -122,3 +125,72 @@ def test_bad_prices_file_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[s
     root = make_root(tmp_path)
     assert main(["show", "aaaa", "--root", str(root), "--prices", str(tmp_path / "x.json")]) == 2
     assert "cachebreak:" in capsys.readouterr().err
+
+
+def test_bad_prices_file_exits_2_with_one_line(tmp_path: Path,
+                                               capsys: pytest.CaptureFixture[str]) -> None:
+    root = make_root(tmp_path)
+    prices = tmp_path / "p.json"
+    prices.write_text('{"claude-sonnet-5-5": {"input": 4, "read": null}}')
+    code = main(["show", "--root", str(root), "bbbb2222", "--prices", str(prices)])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert err.startswith("cachebreak: --prices: ") and len(err.strip().splitlines()) == 1
+
+
+def test_summary_with_no_sessions_is_not_an_all_clear(tmp_path: Path,
+                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    code, out = run(capsys, "summary", "--root", str(empty), "--no-color")
+    assert code == 0
+    assert "no sessions with model requests" in out
+    assert "no cache breaks found" not in out
+    # the JSON shape stays stable for scripts
+    code, out = run(capsys, "summary", "--root", str(empty), "--json")
+    assert json.loads(out)["sessions"] == 0
+
+
+def test_summary_window_with_no_sessions_names_the_window(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = make_root(tmp_path)  # factory sessions are dated 2026-11-17, outside any recent window
+    code, out = run(capsys, "summary", "--root", str(root), "--since", "2h", "--no-color")
+    assert code == 0
+    assert "no sessions with model requests" in out and "since 2h" in out
+    code, out = run(capsys, "summary", "--root", str(root), "--since", "all", "--no-color")
+    assert "cachebreak summary: 2 sessions" in out
+
+
+def test_missing_root_is_an_error_for_every_command(tmp_path: Path,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    gone = str(tmp_path / "typo")
+    for cmd in (["list"], ["summary"], ["show"], ["check", "last"]):
+        code = main([*cmd, "--root", gone])
+        captured = capsys.readouterr()
+        assert code == 2, cmd
+        assert "does not exist" in captured.err and not captured.out
+
+
+@pytest.mark.parametrize("argv", [
+    ["list", "-n", "0"],
+    ["list", "-n", "-3"],
+    ["list", "-n", "x"],
+    ["show", "--top", "-1"],
+    ["show", "--min-tokens", "-1"],
+    ["check", "last", "--max-usd", "nan"],
+    ["check", "last", "--max-usd", "-5"],
+    ["check", "last", "--max-usd", "free"],
+])
+def test_nonsense_numbers_are_rejected_by_argparse(argv: list[str],
+                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2
+    assert "error: argument" in capsys.readouterr().err
+
+
+def test_max_usd_infinity_still_means_tolerate_everything(tmp_path: Path,
+                                                          capsys: pytest.CaptureFixture[str]) -> None:
+    root = make_root(tmp_path)
+    code, out = run(capsys, "check", "bbbb2222", "--root", str(root), "--max-usd", "inf")
+    assert code == 0 and out.startswith("ok:")
