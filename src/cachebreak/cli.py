@@ -56,31 +56,64 @@ def _usd(value: str) -> float:
 
 
 def parse_since(value: str | None) -> datetime | None:
-    if not value:
+    if value is None:
         return None
-    m = re.fullmatch(r"(\d+)\s*([mhdw])", value.strip())
+    text = value.strip()
+    if not text:
+        raise argparse.ArgumentTypeError("--since is empty; use 30m, 12h, 7d, 2w or an ISO date")
+    m = re.fullmatch(r"(\d+)\s*([mhdw])", text)
     if m:
+        n = int(m.group(1))
+        if n < 1:
+            raise argparse.ArgumentTypeError(
+                f"--since must reach back at least 1 {m.group(2)}, got {value!r}")
         unit = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}[m.group(2)]
-        return datetime.now(timezone.utc) - timedelta(**{unit: int(m.group(1))})
+        try:
+            return datetime.now(timezone.utc) - timedelta(**{unit: n})
+        except OverflowError:  # timedelta limit, or before year 1
+            raise argparse.ArgumentTypeError(f"--since {value!r} reaches back too far; "
+                                             "use a smaller number or 'all'") from None
     try:
-        ts = datetime.fromisoformat(value)
+        ts = datetime.fromisoformat(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(
             f"--since wants 30m, 12h, 7d, 2w or an ISO date, got {value!r}") from exc
     return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _window(value: str | None) -> datetime | None:
+    """``--since`` for list/summary: ``all`` (or no flag) means no lower bound."""
+    return None if value is None or value.strip().lower() == "all" else parse_since(value)
+
+
+def _common(sub: bool) -> argparse.ArgumentParser:
+    """The flags every command takes, accepted before *and* after the subcommand.
+
+    The copy attached to a subparser defaults to SUPPRESS: otherwise its defaults overwrite what
+    was parsed before the subcommand, and ``cachebreak --root DIR summary`` silently read
+    ``~/.claude/projects`` (and ``--prices``, ``--json``, ``--min-tokens`` were dropped too).
+    """
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--root", help="projects directory (default: $CLAUDE_CONFIG_DIR/projects "
-                                       "or ~/.claude/projects), or one transcript file")
-    common.add_argument("--json", action="store_true", help="machine-readable output")
-    common.add_argument("--no-color", action="store_true", help="disable ANSI colors")
-    common.add_argument("--min-tokens", type=_non_negative_int, default=1024,
+    hide: dict[str, object] = {"default": argparse.SUPPRESS} if sub else {}
+    common.add_argument("--root", **hide,  # type: ignore[arg-type]
+                        help="projects directory (default: $CLAUDE_CONFIG_DIR/projects "
+                             "or ~/.claude/projects), or one transcript file")
+    common.add_argument("--json", action="store_true", **hide,  # type: ignore[arg-type]
+                        help="machine-readable output")
+    common.add_argument("--no-color", action="store_true", **hide,  # type: ignore[arg-type]
+                        help="disable ANSI colors")
+    common.add_argument("--min-tokens", type=_non_negative_int,
+                        default=argparse.SUPPRESS if sub else 1024,
                         help="ignore re-writes smaller than this (default 1024)")
-    common.add_argument("--prices", metavar="FILE",
+    common.add_argument("--prices", metavar="FILE", **hide,  # type: ignore[arg-type]
                         help="JSON price overrides: {model: {input, write_5m, write_1h, read, "
                              "output}} in $/MTok")
+    return common
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    common = _common(sub=False)
+    sub_common = _common(sub=True)
 
     p = argparse.ArgumentParser(
         prog="cachebreak",
@@ -90,21 +123,22 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"cachebreak {__version__}")
     sub = p.add_subparsers(dest="cmd")
 
-    ls = sub.add_parser("list", parents=[common], help="recent sessions with their breaks")
+    ls = sub.add_parser("list", parents=[sub_common], help="recent sessions with their breaks")
     ls.add_argument("--project", help="only projects whose directory name contains this")
-    ls.add_argument("--since", help="only sessions active since (30m, 12h, 7d, ISO date)")
+    ls.add_argument("--since", help="only sessions active since (30m, 12h, 7d, ISO date; "
+                                    "'all' for everything)")
     ls.add_argument("-n", "--limit", type=_count, default=15)
 
-    sh = sub.add_parser("show", parents=[common], help="full autopsy of one session")
+    sh = sub.add_parser("show", parents=[sub_common], help="full autopsy of one session")
     sh.add_argument("session", nargs="?", default="last",
                     help="session id (prefix), transcript path, or 'last' (default)")
     sh.add_argument("--top", type=_non_negative_int, default=10, help="costliest context items to show")
 
-    sm = sub.add_parser("summary", parents=[common], help="breaks by cause across sessions")
+    sm = sub.add_parser("summary", parents=[sub_common], help="breaks by cause across sessions")
     sm.add_argument("--project")
     sm.add_argument("--since", default="7d", help="window (default 7d; 'all' for everything)")
 
-    ck = sub.add_parser("check", parents=[common],
+    ck = sub.add_parser("check", parents=[sub_common],
                         help="exit 1 if sessions have cache breaks (for CI and harness tests)")
     ck.add_argument("sessions", nargs="+", help="session ids, transcript paths, or 'last'")
     ck.add_argument("--allow", default=COMPACTION,
@@ -156,8 +190,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 2
 
 
+def _scope(args: argparse.Namespace, since: datetime | None) -> str:
+    """What narrowed an empty result, so a typo'd --project is not mistaken for an idle machine."""
+    parts = []
+    if args.project:
+        parts.append(f"for project {args.project!r}")
+    if since is not None:
+        parts.append(f"since {args.since}")
+    return (" " + " ".join(parts)) if parts else ""
+
+
 def _cmd_list(args: argparse.Namespace, root: Path, st: object) -> int:
-    since = parse_since(args.since)
+    since = _window(args.since)
     reports: list[Report] = []
     for path in session_files(root, args.project):
         r = _report(path, args, top=0)
@@ -172,7 +216,7 @@ def _cmd_list(args: argparse.Namespace, root: Path, st: object) -> int:
         print(json.dumps([report_json(r) for r in reports], indent=2))
     else:
         if not reports:
-            print(f"no sessions with model requests under {root}")
+            print(f"no sessions with model requests under {root}{_scope(args, since)}")
             return 0
         print(render_list(reports, st))  # type: ignore[arg-type]
     return 0
@@ -188,7 +232,7 @@ def _cmd_show(args: argparse.Namespace, root: Path, st: object) -> int:
 
 
 def _cmd_summary(args: argparse.Namespace, root: Path, st: object) -> int:
-    since = None if args.since == "all" else parse_since(args.since)
+    since = _window(args.since)
     reports = [r for r in (_report(p, args) for p in session_files(root, args.project))
                if r.requests]
     reports = [r for r in reports if since is None or since_filter([r.session], since)]
@@ -207,8 +251,7 @@ def _cmd_summary(args: argparse.Namespace, root: Path, st: object) -> int:
                           "causes": causes}, indent=2))
     elif not reports:
         # Never a green "no cache breaks found" when nothing was analysed at all.
-        window = "" if since is None else f" since {args.since}"
-        print(f"no sessions with model requests under {root}{window}")
+        print(f"no sessions with model requests under {root}{_scope(args, since)}")
     else:
         print(render_summary(reports, st))  # type: ignore[arg-type]
     return 0

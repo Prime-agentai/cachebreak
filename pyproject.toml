@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cachebreak"
-version = "0.1.1"
+version = "0.1.2"
 description = "Find every prompt-cache break in your Claude Code sessions, prove what caused it, and price it. Local transcripts only, zero dependencies."
 readme = "README.md"
 license = { text = "MIT" }

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.2 (2026-12-11)
+
+Found by running the CLI against 157 real Claude Code sessions and then probing the flags.
+
+- Flags given before the subcommand were silently dropped. `cachebreak --root DIR summary` analysed
+  `~/.claude/projects` instead of `DIR`, and `--prices FILE`, `--json`, `--min-tokens` and
+  `--no-color` were ignored the same way (a bad `--prices` path passed without a word). They now
+  apply whether they come before or after the subcommand.
+- `--since 99999999999d` (or an equally huge minutes/hours/weeks count) crashed with a traceback;
+  it is now a one-line error. `--since 0d` (an empty window), and an empty `--since ''` that used to
+  mean "no filter" are errors too.
+- `list --since all` is accepted, as `summary` already did.
+- "no sessions with model requests" now names the `--project` filter, so a mistyped project is not
+  read as an idle machine.
+- Tests 81 -> 98 (15 of the new ones fail on 0.1.1).
+
 ## 0.1.1 (2026-11-29)
 
 Input validation; found by probing every user-supplied value with awkward input.
