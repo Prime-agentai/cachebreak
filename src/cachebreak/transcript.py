@@ -259,7 +259,7 @@ def load_session(path: Path) -> Session:
     for file in files:
         sub_chain = None if file == path else f"agent:{file.stem.removeprefix('agent-')}"
         try:
-            handle = file.open(encoding="utf-8", errors="replace")
+            handle = file.open(encoding="utf-8-sig", errors="replace")  # -sig: a BOM is not data
         except OSError:
             continue
         with handle:

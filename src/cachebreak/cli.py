@@ -244,7 +244,8 @@ def _cmd_summary(args: argparse.Namespace, root: Path, st: object) -> int:
                 c["breaks"] += 1
                 c["proven"] += int(b.proven)
                 c["cost_usd"] = round(c["cost_usd"] + b.cost_usd, 6)
-        print(json.dumps({"sessions": len(reports),
+        print(json.dumps({"window": "all" if since is None else args.since,
+                          "sessions": len(reports),
                           "requests": sum(r.requests for r in reports),
                           "total_usd": round(sum(r.total_usd for r in reports), 6),
                           "break_usd": round(sum(r.break_usd for r in reports), 6),
@@ -253,7 +254,7 @@ def _cmd_summary(args: argparse.Namespace, root: Path, st: object) -> int:
         # Never a green "no cache breaks found" when nothing was analysed at all.
         print(f"no sessions with model requests under {root}{_scope(args, since)}")
     else:
-        print(render_summary(reports, st))  # type: ignore[arg-type]
+        print(render_summary(reports, st, "all" if since is None else args.since))  # type: ignore[arg-type]
     return 0
 
 
@@ -266,6 +267,11 @@ def _cmd_check(args: argparse.Namespace, root: Path) -> int:
     results = []
     for target in args.sessions:
         r = _report(resolve(target, root), args)
+        if r.requests == 0:
+            # An empty or unreadable transcript analysed nothing; a green check would be a lie.
+            lines = (f"; {r.session.bad_lines} malformed lines"
+                     if r.session.bad_lines else "")
+            raise LookupError(f"{target}: no model requests found{lines}; nothing was checked")
         bad = [b for b in r.breaks if b.cause not in allowed]
         cost = sum(b.cost_usd for b in bad)
         ok = cost <= args.max_usd if bad else True

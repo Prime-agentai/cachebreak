@@ -107,7 +107,7 @@ Older Claude Code versions behaved differently. Bug reports describe busts after
 cachebreak [list]            recent sessions: requests, hit rate, breaks, break $, total $
 cachebreak show [SESSION]    full autopsy (SESSION = id prefix, path, or "last")
 cachebreak summary           breaks by cause and costliest context by tool (default --since 7d)
-cachebreak check SESSION...  exit 1 on disallowed breaks: a CI gate for agent harnesses
+cachebreak check SESSION...  exit 1 on disallowed breaks, 2 if a transcript has no model requests: a CI gate for agent harnesses
 
 common flags:  --json  --root DIR|FILE  --min-tokens N  --prices FILE.json  --no-color
 check flags:   --allow compaction,ttl-expired   --max-usd 0.50

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.3 (2026-12-19)
+
+Found by checking `check` and `show` against transcripts that contain nothing to analyse, after
+confirming on 89 real sessions (3,168 requests) that an independent scan of the raw usage fields
+finds the same zero breaks cachebreak reports.
+
+- `cachebreak check` exited 0 with `ok: 1 session(s), no disallowed cache breaks` for an empty file,
+  a file of garbage, or a transcript with no model requests: a green CI gate that verified nothing.
+  It now exits 2 with `no model requests found (N malformed lines); nothing was checked`.
+- `cachebreak show` on such a file printed "No cache breaks. Every request re-used the previous
+  prefix." about zero requests. It now says there were no model requests.
+- A UTF-8 byte-order mark (PowerShell `>`, some Windows editors) made the first record count as a
+  malformed line and silently dropped it, so every later request was compared with the wrong
+  predecessor. The BOM is now ignored.
+- The `summary` header did not say that it defaults to the last 7 days (16 sessions where
+  `--since all` finds 89). It now reads `(last 7d)`, and `--json` has a `window` field.
+- Tests 98 -> 108 (9 of the new ones fail on 0.1.2).
+
 ## 0.1.2 (2026-12-11)
 
 Found by running the CLI against 157 real Claude Code sessions and then probing the flags.

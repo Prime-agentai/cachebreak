@@ -105,7 +105,11 @@ def render_show(r: Report, st: Style) -> str:
     if s.cost_usd is not None:
         out.append(st.dim(f"  (Claude Code's own running total: {money(s.cost_usd)})"))
     out.append("")
-    if r.breaks:
+    if r.requests == 0:
+        # Nothing was analysed, so nothing can be "clear".
+        out.append(st.yellow("No model requests") + " in this transcript; there is nothing to "
+                   "analyse (wrong file, an empty session, or an unreadable format).")
+    elif r.breaks:
         share = r.break_usd / r.total_usd if r.total_usd else 0.0
         out.append(st.bold(f"Cache breaks: {len(r.breaks)}") +
                    f"  (extra cost {money(r.break_usd)}, {pct(share)} of the session)")
@@ -144,7 +148,7 @@ def render_list(reports: list[Report], st: Style) -> str:
     return "\n".join(out)
 
 
-def render_summary(reports: list[Report], st: Style) -> str:
+def render_summary(reports: list[Report], st: Style, window: str = "all") -> str:
     total = sum(r.total_usd for r in reports)
     by_cause: dict[str, list[Break]] = defaultdict(list)
     for r in reports:
@@ -152,7 +156,8 @@ def render_summary(reports: list[Report], st: Style) -> str:
             by_cause[b.cause].append(b)
     lost = sum(r.break_usd for r in reports)
     out = [st.bold(f"cachebreak summary: {len(reports)} sessions, "
-                   f"{sum(r.requests for r in reports)} requests, {money(total)} API-equivalent"),
+                   f"{sum(r.requests for r in reports)} requests, {money(total)} API-equivalent"
+                   + ("" if window == "all" else f" (last {window})")),
            f"  cache breaks cost an extra {money(lost)} "
            f"({pct(lost / total if total else 0)} of all spend)",
            ""]
