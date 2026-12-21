@@ -178,6 +178,8 @@ def test_missing_root_is_an_error_for_every_command(tmp_path: Path,
     ["show", "--top", "-1"],
     ["show", "--min-tokens", "-1"],
     ["check", "last", "--max-usd", "nan"],
+    ["check", "last", "--max-usd", "inf"],
+    ["check", "last", "--max-usd", "1e999"],
     ["check", "last", "--max-usd", "-5"],
     ["check", "last", "--max-usd", "free"],
 ])
@@ -189,8 +191,10 @@ def test_nonsense_numbers_are_rejected_by_argparse(argv: list[str],
     assert "error: argument" in capsys.readouterr().err
 
 
-def test_max_usd_infinity_still_means_tolerate_everything(tmp_path: Path,
-                                                          capsys: pytest.CaptureFixture[str]) -> None:
+def test_max_usd_infinity_is_rejected_a_huge_number_still_tolerates(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # `inf`/`1e999` made `check` exit 0 on a session that fails without it (found by argprobe);
+    # an explicit large budget says the same thing honestly.
     root = make_root(tmp_path)
-    code, out = run(capsys, "check", "bbbb2222", "--root", str(root), "--max-usd", "inf")
+    code, out = run(capsys, "check", "bbbb2222", "--root", str(root), "--max-usd", "1e9")
     assert code == 0 and out.startswith("ok:")

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.4 (2026-12-21)
+
+Found by running [argprobe](https://github.com/Prime-agentai/argprobe) (black-box argument prober)
+against cachebreak 0.1.3; each defect was replayed by hand before the fix.
+
+- `check --max-usd inf` (or `1e999`, which parses to infinity) exited 0 `ok` on a session that fails
+  without it: a budget that can never be exceeded. Only finite budgets are accepted now (`nan` and
+  negatives already were). To tolerate everything, pass an explicit large number such as `1e9`, or
+  list the causes with `--allow`.
+- `list`/`summary` with `--prices <missing file>` exited 0 whenever the projects dir held no
+  sessions, because the price file was only read per session, after the "no sessions" early return.
+  `--prices` is now read before any command runs, so a bad file is always exit 2.
+- Tests 108 -> 113 (4 of the new ones fail on 0.1.3).
+
 ## 0.1.3 (2026-12-19)
 
 Found by checking `check` and `show` against transcripts that contain nothing to analyse, after

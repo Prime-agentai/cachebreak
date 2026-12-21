@@ -91,3 +91,22 @@ def test_empty_result_names_the_project_filter(tmp_path: Path,
                            "--since", "all")
         assert code == 0
         assert "for project 'nosuchproject'" in out, (cmd, out)
+
+
+@pytest.mark.parametrize("cmd", ["list", "summary"])
+def test_bad_prices_file_fails_even_when_there_is_nothing_to_price(
+        cmd: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # The price book used to be read only per session, after the "no sessions" early return, so a
+    # missing --prices file exited 0 whenever the projects dir was empty (found by argprobe).
+    root = tmp_path / "projects"
+    root.mkdir()
+    code = main([cmd, "--root", str(root), "--prices", str(tmp_path / "nope.json")])
+    cap = capsys.readouterr()
+    assert code == 2 and "--prices" in cap.err and not cap.out
+
+
+def test_bad_prices_file_fails_with_a_session_present_too(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = make_root(tmp_path)
+    code = main(["check", "bbbb2222", "--root", str(root), "--prices", str(tmp_path / "nope.json")])
+    assert code == 2 and "--prices" in capsys.readouterr().err

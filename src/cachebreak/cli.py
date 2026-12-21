@@ -45,13 +45,16 @@ def _non_negative_int(value: str) -> int:
 
 
 def _usd(value: str) -> float:
-    """argparse type: a dollar amount that is a number >= 0 (not nan, not negative)."""
+    """argparse type: a finite dollar amount >= 0 (not nan, not inf/1e999, not negative).
+
+    An infinite budget would let ``check`` pass every session, i.e. a gate that never closes.
+    """
     try:
         x = float(value)
     except ValueError:
         raise argparse.ArgumentTypeError(f"expected a dollar amount, got {value!r}") from None
-    if math.isnan(x) or x < 0:
-        raise argparse.ArgumentTypeError(f"must be a number >= 0, got {value!r}")
+    if not math.isfinite(x) or x < 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number >= 0, got {value!r}")
     return x
 
 
@@ -167,6 +170,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     st = style_for(sys.stdout, args.no_color)
     try:
+        # Read --prices before any command can return early, so a bad file is an error even when
+        # there is nothing to price (an empty projects dir used to exit 0 with the file unread).
+        PriceBook.from_file(args.prices)
         if args.cmd == "list":
             return _cmd_list(args, root, st)
         if args.cmd == "show":
